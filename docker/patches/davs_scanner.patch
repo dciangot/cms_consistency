@@ -1,0 +1,52 @@
+--- davs_scanner.py
++++ davs_scanner.py
+@@ -38,7 +38,8 @@
+         # for CMS, this is a no-op as of now
+ 
+         path = canonic_path(path)
+-        assert path.startswith('/'), f"Expected input path to start with /: {path}"
++        if not path.startswith('/'):
++            path = '/' + path
+         if self.RemovePrefix and path.startswith(self.RemovePrefix):
+             path = path[len(self.RemovePrefix):]
+ 
+@@ -65,7 +66,7 @@
+     ctx = gfal2.creat_context()
+ 
+     for root in root_list:
+-        url = f"davs://{server}{server_root}{root}"
++        url = "davs://" + server + "/" + (server_root.strip("/") + "/" + root.strip("/")).strip("/")
+ 
+         try:
+             # 3. Retrieve metadata for the remote file
+@@ -125,7 +126,7 @@
+ 
+     remove_prefix = config.DavsRoot  # config.RemovePrefix
+     add_prefix = config.AddPrefix
+-    server_root = config.DavsServer + '/' + config.DavsRoot
++    server_root = config.DavsServer + '/' + config.DavsRoot.strip('/')
+ 
+     ignore_list = config.IgnoreList
+     path_converter = PathConverter(server_root, remove_prefix, add_prefix, root)
+@@ -134,7 +135,7 @@
+     bearer_token = subprocess.check_output(['gfal-token', f'davs://{server_root}']).strip().decode('utf-8')
+     command = ['davix-ls', '-H', f'Authorization: Bearer {bearer_token}',
+                '--capath', '/cvmfs/grid.cern.ch/etc/grid-security/certificates/',
+-               '-l', f'-r{max_scanners}', f'davs://{server_root}/{root}']
++               '-l', f'-r{max_scanners}', f'davs://{server_root}/{root.lstrip("/")}']
+ 
+     # FIXME: This does not worry about the list of all directories since we discard that from the very beginning
+     # FIXME: It could be added.
+@@ -260,7 +261,11 @@
+     # FIXME: Not being used - Prep the files with expected counts
+     root_file_counts = args.root_file_counts
+     if root_file_counts:
+-        root_file_counts = json.load(open(root_file_counts, "r"))
++        try:
++            with open(root_file_counts, "r") as f:
++                root_file_counts = json.load(f)
++        except (OSError, ValueError):
++            root_file_counts = {}
+     else:
+         root_file_counts = {}
+ 

@@ -159,7 +159,7 @@ empty_dirs_out=${out}/${RSE}_${now}_ED.list.gz
 
 echo "Checking which type of scanner to use...." > ${scanner_errors}
 export X509_USER_PROXY=/tmp/x509up
-export RUCIO_ACCOUNT=transfer_ops
+export RUCIO_ACCOUNT=${RUCIO_ACCOUNT:-transfer_ops}
 output=$(rucio rse show ${RSE})
 method=$(echo "$output" | grep -oP 'CE_config\.method:\s*\K\S+')  # Extract the value for CE_config.method
 echo " Scanner method ${method}" > ${scanner_errors}
