@@ -11,7 +11,7 @@ RUN dnf install -y https://repo.opensciencegrid.org/osg/25-main/osg-25-main-el9-
       xrootd-libs xrootd-client \
       davix python-gfal2 gfal2-plugin-file gfal2-plugin-xrootd gfal2-plugin-http gfal2-util-scripts \
       python3 python3-pip \
-      git which diffutils cronie-noanacron libaio procps-ng && \
+      git which diffutils patch cronie-noanacron libaio procps-ng && \
     dnf clean all && \
     rm -rf /var/cache/dnf
 
@@ -54,7 +54,14 @@ RUN git clone https://github.com/dmwm/cms_consistency.git
 # FIXME: Move location of davs_scanner to rucio_consistency when accepted.  Remove reference to config.py
 # FIXME: Add several files that we need to change. Eventually to be upstreamed
 ADD https://raw.githubusercontent.com/ericvaandering/davix-explore/refs/heads/main/rucio_consistency/config.py /usr/local/lib/python3.9/site-packages/rucio_consistency/config.py
-ADD https://raw.githubusercontent.com/ericvaandering/consistency-enforcement/refs/heads/for_cms/davs_scanner.py /consistency/cms_consistency/site_cmp3/davs_scanner.py
+ADD https://raw.githubusercontent.com/ericvaandering/consistency-enforcement/refs/heads/for_cms/rucio_consistency/davs/davs_scanner.py /consistency/cms_consistency/site_cmp3/davs_scanner.py
+
+# Local fixes for davs scanning on WP6 (see docker/patches/): double slashes in davs URLs,
+# empty root_file_counts file, optional scanner.server, UUID handling on PostgreSQL
+COPY patches /tmp/patches
+RUN cd /usr/local/lib/python3.9/site-packages && patch -p1 < /tmp/patches/rucio_consistency_lib.patch && \
+    cd /consistency/cms_consistency/site_cmp3 && patch -p0 davs_scanner.py < /tmp/patches/davs_scanner.patch && \
+    rm -rf /tmp/patches
 
 RUN chmod +x /consistency/cms_consistency/site_cmp3/davs_scanner.py
 
