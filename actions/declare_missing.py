@@ -13,6 +13,10 @@ Version = "1.5"
 Usage = """
 python declare_missing.py [options] <storage_path> <scope> <rse>
     -d                          - dry run - do not declare to Rucio
+    -M <path map file>          - file written by rce_db_dump -M: "<path> <scope> <name>" per line (tab separated).
+                                  Needed when the DID name is not the storage path (deterministic RSEs with lfn2pfn):
+                                  the scope/name of each missing path are taken from it. Without it, the name is the
+                                  path and the scope is <scope> (CMS behavior).
     -a <account>                - Rucio account to use
     -o (-|<out file>)           - write missing file list to stdout (-) or to a file
     -L (-|<out file>)           - write lost files list to stdout (-) or to this file
@@ -31,6 +35,35 @@ def chunked(lst, chunk_size=1000):
     for i in range(0, len(lst), chunk_size):
         yield lst[i:i+chunk_size]
 
+def load_path_map(path_map_file, wanted):
+    """Returns {path: (scope, name)} for the paths in 'wanted' only."""
+    import gzip
+    result = {}
+    if not path_map_file:
+        return result
+    wanted = set(wanted)
+    opener = gzip.open if path_map_file.endswith(".gz") else open
+    with opener(path_map_file, "rt") as f:
+        for line in f:
+            words = line.rstrip("\n").split("\t")
+            if len(words) == 3 and words[0] in wanted:
+                result[words[0]] = (words[1], words[2])
+    return result
+
+def build_missing_list(missing_paths, rse, scope, path_map):
+    missing_paths = list(missing_paths)
+    pmap = load_path_map(path_map, missing_paths)
+    out = []
+    for p in missing_paths:
+        if path_map:
+            if p not in pmap:
+                raise ValueError("Missing path not found in the path map: " + p)
+            s, n = pmap[p]
+        else:
+            s, n = scope, p
+        out.append({"scope": s, "rse": rse, "name": n})
+    return out
+
 def isReplicaLost(states, rse):
     """
     Checks is the replica is AVAILABLE at any other rse apart from the one where it's missing. 
@@ -38,7 +71,7 @@ def isReplicaLost(states, rse):
     available_at_other_rses = {key:value for key,value in states.items() if value=='AVAILABLE' and key != rse}
     return len(available_at_other_rses)<1
 
-def missing_action(storage_dir, rse, scope, max_age_last, out, stats, stats_key, account, dry_run):
+def missing_action(storage_dir, rse, scope, max_age_last, out, stats, stats_key, account, dry_run, path_map=None):
     t0 = time.time()
     my_stats = {
         "version": Version,
@@ -111,7 +144,7 @@ def missing_action(storage_dir, rse, scope, max_age_last, out, stats, stats_key,
                 aborted_reason = "too many missing files: %d (%.2f%% > %.2f%%)" % (missing_count, ratio*100.0, fraction*100.0)
                 print("Missing ratio is too high (above %.2f%%) -- aborting action" % (fraction*100.0,))
 
-            missing_list = [{"scope":scope, "rse":rse, "name":f} for f in latest_run.missing_files()]
+            missing_list = build_missing_list(latest_run.missing_files(), rse, scope, path_map)
             lost_files = []
 
             client = ReplicaClient(account=account)
@@ -129,7 +162,7 @@ def missing_action(storage_dir, rse, scope, max_age_last, out, stats, stats_key,
                 if out is not sys.stdout:
                     out.close()                 
             if not dry_run:
-                missing_list = [{"scope":scope, "rse":rse, "name":f} for f in latest_run.missing_files()]
+                missing_list = build_missing_list(latest_run.missing_files(), rse, scope, path_map)
                 lost_files = []
 
                 try:
@@ -187,7 +220,7 @@ if not sys.argv[1:] or sys.argv[1] == "help":
     print(Usage)
     sys.exit(2)
 
-opts, args = getopt.getopt(sys.argv[1:], "h?o:L:m:f:s:S:c:vda:")
+opts, args = getopt.getopt(sys.argv[1:], "h?o:L:m:f:s:S:c:vda:M:")
 opts = dict(opts)
 
 if not args or "-h" in opts or "-?" in opts:
@@ -239,7 +272,7 @@ if "-v" in opts:
     print("  max missing files fraction:  ", fraction)
     print()
 
-final_stats = missing_action(storage_path, rse, scope, age_last, out, stats, stats_key, account, dry_run)
+final_stats = missing_action(storage_path, rse, scope, age_last, out, stats, stats_key, account, dry_run, path_map=opts.get("-M"))
 
 print("Final status:", final_stats["status"])
 if final_stats["status"] == "aborted":

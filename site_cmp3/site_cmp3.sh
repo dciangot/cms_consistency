@@ -138,11 +138,14 @@ if [ "$rucio_config_file" != "-" ]; then
     rucio_cfg="-d $rucio_config_file"
 fi
 
+path_map=${out}/${RSE}_${now}_pathmap.gz
+rm -f ${path_map}
 echo "DB dump before the scan..." > ${dbdump_errors}
 rce_db_dump -z -c ${merged_config_file} $rucio_cfg \
     -f A:${bm_prefix} -f "*:${bd_prefix}" \
     -s ${stats} -S "dbdump_before" \
     -r $root_file_counts \
+    -M ${path_map} \
     ${RSE} 2>> ${dbdump_errors}
 
 sleep 10
@@ -160,6 +163,9 @@ empty_dirs_out=${out}/${RSE}_${now}_ED.list.gz
 echo "Checking which type of scanner to use...." > ${scanner_errors}
 export X509_USER_PROXY=/tmp/x509up
 export RUCIO_ACCOUNT=${RUCIO_ACCOUNT:-transfer_ops}
+# DRY_RUN=1: compute everything, but do not declare/quarantine/remove anything
+dry_run_flag=${DRY_RUN:+-d}
+if [ -n "$dry_run_flag" ]; then echo "DRY RUN: actions are not applied"; fi
 output=$(rucio rse show ${RSE})
 method=$(echo "$output" | grep -oP 'CE_config\.method:\s*\K\S+')  # Extract the value for CE_config.method
 echo " Scanner method ${method}" > ${scanner_errors}
@@ -224,7 +230,8 @@ echo
 missing_action_errors=${out}/${RSE}_${now}_missing_action.errors
 m_action_list=${out}/${RSE}_${now}_M_action.list
 perm_lost_list=${out}/${RSE}_${now}_permLost.list
-$python actions/declare_missing.py \
+$python actions/declare_missing.py ${dry_run_flag} \
+  -M ${path_map} \
   -a root \
   -o ${m_action_list} \
   -c ${merged_config_file} \
@@ -237,7 +244,7 @@ echo Dark files ...
 echo
 d_action_list=${out}/${RSE}_${now}_D_action.list
 dark_action_errors=${out}/${RSE}_${now}_dark_action.errors
-$python actions/declare_dark.py -a root -o ${d_action_list} -c ${merged_config_file} -s $stats $out $RSE 2>> ${dark_action_errors}
+$python actions/declare_dark.py ${dry_run_flag} -a root -o ${d_action_list} -c ${merged_config_file} -s $stats $out $RSE 2>> ${dark_action_errors}
 
 #
 # 6. Remove empty directories
@@ -247,7 +254,7 @@ echo Empty directories ...
 echo
 ed_action_list=${out}/${RSE}_${now}_ED_action.list
 ed_action_errors=${out}/${RSE}_${now}_ED_action.errors
-$python actions/remove_empty_dirs.py -s $stats -c ${merged_config_file} -L 10000 $out $RSE 2> $ed_action_errors
+$python actions/remove_empty_dirs.py ${dry_run_flag} -s $stats -c ${merged_config_file} -L 10000 $out $RSE 2> $ed_action_errors
 
 end_time=`date -u +%s`
 elapsed_time=$((end_time - timestamp))
