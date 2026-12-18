@@ -1,6 +1,6 @@
 --- davs_scanner.py
 +++ davs_scanner.py
-@@ -38,7 +38,8 @@
+@@ -38,14 +38,19 @@
          # for CMS, this is a no-op as of now
  
          path = canonic_path(path)
@@ -10,7 +10,19 @@
          if self.RemovePrefix and path.startswith(self.RemovePrefix):
              path = path[len(self.RemovePrefix):]
  
-@@ -65,7 +66,7 @@
+         if self.AddPrefix:
+             path = self.AddPrefix + path
+ 
+-        return canonic_path(path)
++        path = canonic_path(path)
++        if not path.startswith('/'):
++            # e.g. remove_prefix="/" strips the leading slash, and ancestors() would then loop forever
++            path = '/' + path
++        return path
+ 
+ 
+ def validate_roots(server, server_root, root_list, timeout):
+@@ -65,7 +70,7 @@
      ctx = gfal2.creat_context()
  
      for root in root_list:
@@ -19,7 +31,7 @@
  
          try:
              # 3. Retrieve metadata for the remote file
-@@ -125,7 +126,7 @@
+@@ -125,16 +130,18 @@
  
      remove_prefix = config.DavsRoot  # config.RemovePrefix
      add_prefix = config.AddPrefix
@@ -28,8 +40,12 @@
  
      ignore_list = config.IgnoreList
      path_converter = PathConverter(server_root, remove_prefix, add_prefix, root)
-@@ -134,7 +135,7 @@
-     bearer_token = subprocess.check_output(['gfal-token', f'davs://{server_root}']).strip().decode('utf-8')
+ 
+     # Use davix-ls in recursive parallel mode
+-    bearer_token = subprocess.check_output(['gfal-token', f'davs://{server_root}']).strip().decode('utf-8')
++    # ask for the token on the root being scanned: some storages (dCache) refuse it on "/"
++    token_url = f'davs://{server_root}/{root.strip("/")}'.rstrip('/')
++    bearer_token = subprocess.check_output(['gfal-token', token_url]).strip().decode('utf-8')
      command = ['davix-ls', '-H', f'Authorization: Bearer {bearer_token}',
                 '--capath', '/cvmfs/grid.cern.ch/etc/grid-security/certificates/',
 -               '-l', f'-r{max_scanners}', f'davs://{server_root}/{root}']
@@ -37,7 +53,7 @@
  
      # FIXME: This does not worry about the list of all directories since we discard that from the very beginning
      # FIXME: It could be added.
-@@ -260,7 +261,11 @@
+@@ -260,7 +267,11 @@
      # FIXME: Not being used - Prep the files with expected counts
      root_file_counts = args.root_file_counts
      if root_file_counts:
