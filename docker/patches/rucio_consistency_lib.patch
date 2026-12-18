@@ -1,6 +1,12 @@
 --- a/rucio_consistency/config.py
 +++ b/rucio_consistency/config.py
-@@ -58,7 +58,7 @@
+@@ -55,10 +55,13 @@
+         self.RootList = [d["path"] for d in roots]
+         dav_roots = self.DavsScannerConfig.get("roots", [])
+         self.DavsRootList = [d["path"] for d in dav_roots]
++        if not self.RootList:
++            # davs-only RSEs have no "scanner" roots: the DB dump must filter on the davs roots
++            self.RootList = self.DavsRootList
          #
          # scanner configuration
          #
@@ -9,9 +15,30 @@
          self.ServerRoot = self.ScanerConfig.get("server_root", "/")  # prefix up to, but not including /store/
          self.ScannerTimeout = self.ScanerConfig.get("timeout", 300)
          self.RemovePrefix = self.ScanerConfig.get("remove_prefix", "")  # to be applied after site root is removed
+@@ -77,6 +80,10 @@
+         # DB dump configuration
+         #
+         self.DBDumpPathRoot = self.Config.get("dbdump", {}).get("path_root", "/")
++        # Compute the physical path of each replica with Rucio's lfn2pfn (needed for deterministic RSEs
++        # where the DID name is not the path on storage). Off by default: keeps the CMS behavior.
++        self.DBDumpUseLfn2pfn = bool(self.Config.get("dbdump", {}).get("use_lfn2pfn", False))
++        self.DBDumpLfn2pfnAlgorithm = self.Config.get("dbdump", {}).get("lfn2pfn_algorithm")  # None = RSE default
+ 
+     def get(self, name, default=None):
+         return self.Config.get(name, default)
 --- a/rucio_consistency/scripts/db_dump.py
 +++ b/rucio_consistency/scripts/db_dump.py
-@@ -84,7 +84,7 @@
+@@ -32,6 +32,9 @@
+        -S <key> -- add dump stats to stats under the key
+     -r <file>   -- file counts per root and store in the file as JSON structure with file counts
+     -m <N files> -- stop after N files
++    -M <file>   -- append "<path> <scope> <name>" lines (tab separated) to the file (gzipped if -z);
++                   used by declare_missing.py to get the scope/name of a missing path.
++                   Mostly useful with dbdump.use_lfn2pfn: true in the configuration
+ """
+ 
+ t0 = time.time()
+@@ -84,10 +87,10 @@
          elif dialect.name == 'mysql':
              return str(uuid.UUID(bytes=value)).replace('-', '').lower()
          else:
@@ -19,4 +46,64 @@
 +            return str(uuid.UUID(str(value))).replace('-', '').lower()
  
  def main():
-     opts, args = getopt.getopt(sys.argv[1:], "f:c:ln:vd:s:S:zm:r:")
+-    opts, args = getopt.getopt(sys.argv[1:], "f:c:ln:vd:s:S:zm:r:")
++    opts, args = getopt.getopt(sys.argv[1:], "f:c:ln:vd:s:S:zm:r:M:")
+ 
+     filters = {}
+     all_states = set()
+@@ -117,6 +120,7 @@
+     if root_file_counts_out:
+         root_file_counts_out = open(root_file_counts_out, "w")
+ 
++    path_map_file = opts.get("-M")
+     rse_name = args[0]
+ 
+     if "-d" in opts:
+@@ -215,8 +219,27 @@
+         if filter_re:
+             filter_re = re.compile(filter_re)
+         root_file_counts = {root: 0 for root in config.RootList}
++
++        translator = None
++        if config.DBDumpUseLfn2pfn:
++            from rucio.rse.translation import RSEDeterministicTranslation
++            rse_attrs = {}
++            if config.DBDumpLfn2pfnAlgorithm:
++                rse_attrs["lfn2pfn_algorithm"] = config.DBDumpLfn2pfnAlgorithm
++            translator = RSEDeterministicTranslation(rse=rse_name, rse_attributes=rse_attrs)
++            print("Using lfn2pfn to compute paths, algorithm:", config.DBDumpLfn2pfnAlgorithm or "RSE default", file=sys.stderr)
++        path_map_out = None
++        if path_map_file:
++            path_map_out = gzip.open(path_map_file, "at") if zout else open(path_map_file, "a")
++
+         for r in replicas:
+-            path = r.name
++            if translator is not None:
++                # path of the file in the storage namespace, with leading "/"
++                path = r.path or translator.path(r.scope, r.name)
++                if not path.startswith("/"):
++                    path = "/" + path
++            else:
++                path = r.name
+             state = r.state
+ 
+             if not path.startswith(subdir):
+@@ -249,6 +272,9 @@
+                     dirp = words[0]
+             dirs.add(dirp)
+ 
++            if path_map_out is not None:
++                path_map_out.write("%s\t%s\t%s\n" % (path, r.scope, r.name))
++
+             for s, out_list in outputs.items():
+                 if state in s or s == '*':
+                     if long_output:
+@@ -261,6 +287,8 @@
+                 break
+         for out_list in outputs.values():
+             out_list.close()
++        if path_map_out is not None:
++            path_map_out.close()
+         sys.stderr.write("Found %d files in %d directories\n" % (ntotal, len(dirs)))
+         t1 = time.time()
+         t = int(t1 - t0)
