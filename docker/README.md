@@ -42,3 +42,23 @@ DID (scope included). `declare_dark.py` no longer sends a scope (dark files are 
 
 `DRY_RUN=1 site.sh <RSE>` passes `-d` to the three actions (missing, dark, empty dirs): everything is computed and
 listed, nothing is declared, quarantined or removed.
+
+### Required: enable `use_lfn2pfn` in `config.yaml`
+
+The lfn2pfn support is **off by default** (so CMS is unchanged) and the shipped/deployed `config.yaml` does not enable it.
+On a deterministic RSE without it, the DB dump reads the DID name as a path, which never matches the scanner, so the
+run reports **every file dark and nothing missing** (or the DB dump is empty and the check looks "fine" while being
+meaningless). Every WP6 davs RSE needs:
+
+```yaml
+rses:
+  LNL_USERDISK:   # likewise CNAF_USERDISK, NAPOLI_USERDISK, BARI_USERDISK
+    dbdump:
+      path_root: /
+      use_lfn2pfn: true
+      lfn2pfn_algorithm: identity   # WP6 RSEs do not use Rucio's default (hash)
+```
+
+Also note that `site.sh` copies `config.yaml` only if `/consistency/config.yaml` does not exist yet, so an existing
+deployment must be edited (or the file removed) to pick up changes. The RSE key must match the RSE name exactly
+(`BARI_USERDISK`, not `BARI_USER_DISK`).
