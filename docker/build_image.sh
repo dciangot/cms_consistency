@@ -2,7 +2,8 @@
 
 export CONSISTENCY_VERSION=5.0.0
 
-export HARBOR=registry.cern.ch/cmsrucio
+#export HARBOR=registry.cern.ch/cmsrucio
+export HARBOR=harbor.cloud.infn.it/testbed-dm
 
 podman build -t $HARBOR/rucio-consistency:release-$CONSISTENCY_VERSION .
 podman push $HARBOR/rucio-consistency:release-$CONSISTENCY_VERSION

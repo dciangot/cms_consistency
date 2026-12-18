@@ -49,7 +49,7 @@ ADD DeterministicDelay /
 WORKDIR /consistency
 RUN chmod +x *.sh
 
-RUN git clone https://github.com/dmwm/cms_consistency.git
+RUN git clone https://github.com/marcoverl/cms_consistency.git
 
 # FIXME: Move location of davs_scanner to rucio_consistency when accepted.  Remove reference to config.py
 # FIXME: Add several files that we need to change. Eventually to be upstreamed
@@ -62,7 +62,7 @@ COPY patches /tmp/patches
 RUN cd /usr/local/lib/python3.9/site-packages && patch -p1 < /tmp/patches/rucio_consistency_lib.patch && \
     cd /consistency/cms_consistency/site_cmp3 && patch -p0 davs_scanner.py < /tmp/patches/davs_scanner.patch && \
     rm -rf /tmp/patches
-
+#RUN sed -i 's|export RUCIO_ACCOUNT=transfer_ops|export RUCIO_ACCOUNT=${RUCIO_ACCOUNT:-root}|g' /consistency/cms_consistency/site_cmp3/site_cmp3.sh
 RUN chmod +x /consistency/cms_consistency/site_cmp3/davs_scanner.py
 
 CMD /bin/bash
